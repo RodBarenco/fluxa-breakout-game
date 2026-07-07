@@ -1,0 +1,297 @@
+import std graph
+import std sqlite
+import std strings
+
+// ── Bloco de Persistência (ScoreBoard) ────────────────────────────────────────
+Block ScoreBoard {
+    int arr top[5] = 0
+
+    fn load() nil {
+        danger {
+            dyn db = sqlite.open("scores.db")
+            sqlite.exec(db, "CREATE TABLE IF NOT EXISTS highscores (pts INTEGER)")
+            
+            // API High-level retorna dyn de rows
+            dyn rows = sqlite.query(db, "SELECT pts FROM highscores ORDER BY pts DESC LIMIT 5")
+            
+            int i = 0
+            int n = len(rows)
+            while i < 5 {
+                top[i] = 0
+                if i < n {
+                    dyn row = rows[i]
+                    top[i] = row[0]
+                }
+                i = i + 1
+            }
+            sqlite.close(db)
+        }
+        // Checagem de erro após o danger
+        if err != nil {
+            print("[DB Load Error]")
+            print(err)
+        }
+    }
+
+    fn add(int pts) nil {
+        if pts <= 0 {
+            return nil
+        }
+        danger {
+            dyn db = sqlite.open("scores.db")
+            
+            // Usando as funções oficiais: from_int e concat
+            str val_str = strings.from_int(pts)
+            str q = strings.concat("INSERT INTO highscores (pts) VALUES (", val_str, ")")
+            
+            sqlite.exec(db, q)
+            sqlite.close(db)
+        }
+        // Checagem de erro após a gravação
+        if err != nil {
+            print("[DB Save Error]")
+            print(err)
+        }
+        load()
+    }
+
+    fn get_top(int idx) int {
+        return top[idx]
+    }
+}
+
+// ── Bloco Principal do Jogo (Breakout) ───────────────────────────────────────
+Block Breakout {
+    int state = 0          
+    int score = 0
+    int lives = 3
+    int level = 1
+    int active_bricks = 50
+
+    int px = 350
+    int py = 550
+    int pw = 100
+    int ph = 20
+    
+    int bx = 400
+    int by = 300
+    int bdx = 5
+    int bdy = -5
+    int br = 8
+    
+    int arr bricks[50] = 0
+
+    fn setup() nil {
+        ScoreBoard.load()
+    }
+
+    fn setup_level() nil {
+        int j = 0
+        while j < 50 { 
+            bricks[j] = 1
+            j = j + 1 
+        }
+        active_bricks = 50
+        px = 350
+        bx = 400
+        by = 300
+        // Dificuldade baseada no nível
+        bdx = 4 + level
+        bdy = 0 - (4 + level)
+    }
+
+    fn restart_game() nil {
+        score = 0
+        lives = 3
+        level = 1
+        setup_level()
+        state = 1
+    }
+
+    fn update(dyn win) nil {
+        if state == 0 {
+            if graph.key_pressed(win, "SPACE") {
+                restart_game()
+            }
+            return nil
+        }
+        if state == 2 {
+            if graph.key_pressed(win, "SPACE") {
+                restart_game()
+            }
+            return nil
+        }
+
+        // Movimento
+        if graph.key_down(win, "LEFT") { 
+            px = px - (8 + level) 
+        }
+        if graph.key_down(win, "RIGHT") { 
+            px = px + (8 + level) 
+        }
+
+        if px < 0 { px = 0 }
+        if px > 700 { px = 700 }
+
+        bx = bx + bdx
+        by = by + bdy
+
+        // Colisões de borda
+        if bx < br { 
+            bx = br
+            bdx = 0 - bdx 
+        }
+        if bx > 800 - br { 
+            bx = 800 - br
+            bdx = 0 - bdx 
+        }
+        if by < br { 
+            by = br
+            bdy = 0 - bdy 
+        }
+
+        // Morte
+        if by > 600 {
+            lives = lives - 1
+            if lives <= 0 {
+                state = 2 
+                ScoreBoard.add(score) 
+            } else {
+                bx = 400
+                by = 300
+                bdy = 0 - (4 + level)
+            }
+        }
+
+        // Colisão Raquete
+        if by + br >= py {
+            if bx >= px {
+                if bx <= px + pw { 
+                    by = py - br
+                    bdy = 0 - bdy 
+                }
+            }
+        }
+
+        // Colisão Blocos
+        int i = 0
+        while i < 50 {
+            if bricks[i] == 1 {
+                int r = i / 10
+                int c = i % 10
+                int bx_p = 50 + (c * 70)
+                int by_p = 50 + (r * 30)
+
+                if bx + br >= bx_p {
+                    if bx - br <= bx_p + 60 {
+                        if by + br >= by_p {
+                            if by - br <= by_p + 20 {
+                                bricks[i] = 0
+                                bdy = 0 - bdy
+                                active_bricks = active_bricks - 1
+                                score = score + 10
+                                i = 50 
+                            }
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+
+        if active_bricks == 0 {
+            level = level + 1
+            setup_level()
+        }
+    }
+
+    // Desenha texto formatado
+    fn draw_ui_text(dyn win, str label, int val, int x, int y, int r, int g, int b) nil {
+        str v_str = strings.from_int(val)
+        str full = strings.concat(label, " ", v_str)
+        graph.draw_text(win, full, x, y, 20, r, g, b)
+    }
+
+    fn draw_top_list(dyn win) nil {
+        graph.draw_text(win, "TOP 5 RECORDES", 310, 320, 20, 100, 255, 100)
+        int i = 0
+        while i < 5 {
+            int val = ScoreBoard.get_top(i)
+            int yp = 360 + (i * 30)
+            
+            str rank_str = strings.from_int(i + 1)
+            str val_str = strings.from_int(val)
+            str line = strings.concat("#", rank_str, ": ", val_str)
+            
+            graph.draw_text(win, line, 350, yp, 20, 200, 200, 200)
+            i = i + 1
+        }
+    }
+
+    fn draw(dyn win) nil {
+        graph.clear(win, 20, 20, 30)
+
+        if state == 0 {
+            graph.draw_text(win, "FLUXA BREAKOUT", 220, 150, 40, 255, 255, 255)
+            graph.draw_text(win, "ESPACO PARA INICIAR", 270, 220, 20, 200, 200, 200)
+            draw_top_list(win)
+            return nil
+        }
+        
+        if state == 2 {
+            graph.draw_text(win, "GAME OVER", 280, 150, 40, 255, 50, 50)
+            draw_ui_text(win, "SCORE:", score, 330, 210, 200, 200, 200)
+            draw_top_list(win)
+            return nil
+        }
+
+        // ── HUD - 4 ITENS ──
+        draw_ui_text(win, "SCORE:", score, 10, 10, 255, 255, 255)
+        draw_ui_text(win, "VIDAS:", lives, 180, 10, 255, 255, 255)
+        draw_ui_text(win, "LEVEL:", level, 360, 10, 255, 255, 100)
+        draw_ui_text(win, "RECORD:", ScoreBoard.get_top(0), 550, 10, 100, 255, 100)
+
+        graph.draw_rect(win, px, py, pw, ph, 200, 200, 200)
+        graph.draw_circle(win, bx, by, br, 255, 50, 50)
+
+        // ── BLOQUINHOS COLORIDOS ──
+        int i = 0
+        while i < 50 {
+            if bricks[i] == 1 {
+                int r = i / 10
+                int c = i % 10
+                int red = 50 + (r * 40)
+                int green = 200 - (r * 30)
+                int blue = 150 + (c * 10)
+                graph.draw_rect(win, 50 + (c * 70), 50 + (r * 30), 60, 20, red, green, blue)
+            }
+            i = i + 1
+        }
+    }
+}
+
+// ── Main Loop ────────────────────────────────────────────────────────────────
+Block game typeof Breakout
+
+danger {
+    game.setup() 
+    dyn w = graph.init(800, 600, "Fluxa Breakout Final")
+    graph.set_fps(w, 60)
+    int run = 1
+    while run == 1 {
+        if graph.should_close(w) { 
+            run = 0 
+        } else {
+            game.update(w)
+            graph.begin_frame(w)
+            game.draw(w)
+            graph.end_frame(w)
+        }
+    }
+    graph.close(w)
+}
+
+if err != nil {
+    print("ERRO NO LOOP:")
+    print(err)
+}

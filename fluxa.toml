@@ -1,0 +1,8 @@
+[project]
+name = "fluxa_breakout"
+entry = "breakout.flx"
+
+[libs]
+std.graph   = "1.0"
+std.sqlite  = "1.0"
+std.strings = "1.0"
